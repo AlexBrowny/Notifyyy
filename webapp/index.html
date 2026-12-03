@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ru" data-accent="forest">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>Контроль дел</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark"></span><span>Контроль</span></div>
+      <div class="side-label">Меню</div>
+      <nav class="side-nav" id="sideNav"></nav>
+      <div class="side-card">
+        <div class="side-card-icon"></div>
+        <b>Напоминания в Telegram</b>
+        <span>Бот напомнит снова, пока задача не выполнена</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search" placeholder="Поиск задач" autocomplete="off">
+        </div>
+        <div class="me">
+          <div class="me-text"><b id="meName">—</b><span id="meTz"></span></div>
+          <div class="avatar" id="meAvatar">?</div>
+        </div>
+      </header>
+      <section id="view" class="view"></section>
+    </main>
+  </div>
+
+  <nav class="tabbar" id="tabbar"></nav>
+  <button class="fab" id="fab" aria-label="Новая задача"></button>
+
+  <div class="sheet-backdrop" id="backdrop"></div>
+  <div class="sheet" id="sheet"></div>
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

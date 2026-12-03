@@ -1,0 +1,5 @@
+// Конфигурация Telegram Serverless: папка webapp/ публикуется как Mini App
+// по адресу https://app<id>.tgcloud.ai/
+{
+  "static": { "source": "webapp" }
+}

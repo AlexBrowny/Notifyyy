@@ -1,0 +1,16 @@
+{
+  "name": "notifyyy",
+  "private": true,
+  "type": "module",
+  "description": "Telegram-бот напоминаний и контроля задач на Telegram Serverless",
+  "scripts": {
+    "deploy": "tgcloud push",
+    "migrate": "tgcloud migrate",
+    "tick": "tgcloud run endpoints/tick '{}' --ctx '{ initData: { user: { id: 0 } } }'",
+    "test": "node --no-warnings --import ./tests/mock/register.js --test tests/*.test.js",
+    "demo": "node --no-warnings --import ./tests/mock/register.js tests/demo-server.js"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "^0.2.0"
+  }
+}
