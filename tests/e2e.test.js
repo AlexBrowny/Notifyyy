@@ -7,12 +7,14 @@ import { sqlite, calls, failures } from './mock/sdk.js'
 import * as schema from '../tgcloud/schema.js'
 import onMessageHandler from '../tgcloud/handlers/message.js'
 import onCallbackHandler from '../tgcloud/handlers/callback_query.js'
-import stateEp from '../tgcloud/endpoints/state.js'
-import createEp from '../tgcloud/endpoints/createTask.js'
-import taskOpEp from '../tgcloud/endpoints/taskOp.js'
-import settingsEp from '../tgcloud/endpoints/saveSettings.js'
-import tickEp from '../tgcloud/endpoints/tick.js'
+import stateEpRaw from '../tgcloud/endpoints/state.js'
+import createEpRaw from '../tgcloud/endpoints/createTask.js'
+import taskOpEpRaw from '../tgcloud/endpoints/taskOp.js'
+import settingsEpRaw from '../tgcloud/endpoints/saveSettings.js'
+import tickEpRaw from '../tgcloud/endpoints/tick.js'
 
+const stateEp = ep(stateEpRaw), createEp = ep(createEpRaw), taskOpEp = ep(taskOpEpRaw)
+const settingsEp = ep(settingsEpRaw), tickEp = ep(tickEpRaw)
 for (const t of Object.values(schema)) for (const q of t.ddl) sqlite.exec(q)
 
 // Часы: Ташкент (UTC+5). 2026-12-03 10:00 по Ташкенту = 05:00 UTC.
@@ -30,6 +32,15 @@ const ctx = { initData: { user: { id: UID, first_name: 'Али' } } }
 const last = (method) => [...calls].reverse().find((c) => c.method === method)
 const task = (id) => sqlite.prepare('SELECT * FROM tasks WHERE id = ?').get(id)
 const tasks = () => sqlite.prepare('SELECT * FROM tasks ORDER BY id').all()
+// Платформа не сериализует объекты с числовыми ключами («v8::Object key is not a string»).
+function assertSerializable(v, path = 'result') {
+  if (v && typeof v === 'object') {
+    if (!Array.isArray(v)) for (const k of Object.keys(v)) assert.ok(!/^\d+$/.test(k), `числовой ключ ${path}.${k}`)
+    for (const [k, x] of Object.entries(v)) assertSerializable(x, `${path}.${k}`)
+  }
+  return v
+}
+function ep(fn) { return async (input, c) => assertSerializable(await fn(input, c)) }
 const buttons = (m) => (m.reply_markup?.inline_keyboard || []).flat()
 
 test('/start: приветствие, меню и команды', async () => {

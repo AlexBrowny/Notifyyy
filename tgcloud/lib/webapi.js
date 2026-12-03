@@ -33,7 +33,8 @@ export async function buildState(user) {
   const done = await S.doneTasks(user.user_id, 60)
   const st = await computeStats(user, now)
   const comps = await S.completions(user.user_id, now - 62 * 86400, 4e12, 100000)
-  const byPrio = { 1: 0, 2: 0, 3: 0 }
+  // Массив, а не { 1:…, 2:…, 3:… }: платформа не передаёт объекты с числовыми ключами.
+  const byPrio = [0, 0, 0, 0] // индекс = приоритет 1..3
   for (const c of comps) if (c.done_at >= now - 30 * 86400) byPrio[c.priority || 2]++
   return {
     now: ls(now, tz),
