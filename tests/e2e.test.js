@@ -34,7 +34,7 @@ const buttons = (m) => (m.reply_markup?.inline_keyboard || []).flat()
 
 test('/start: приветствие, меню и команды', async () => {
   await msg('/start')
-  const s = last('sendMessage')
+  const s = calls.find((c) => c.method === 'sendMessage' && /Привет/.test(c.text))
   assert.match(s.text, /Привет, <b>Али<\/b>/)
   assert.match(s.text, /UTC\+5/)
   assert.ok(s.reply_markup.keyboard, 'главное меню')
