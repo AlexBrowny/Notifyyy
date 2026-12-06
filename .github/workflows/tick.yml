@@ -1,21 +1,14 @@
-# Будильник для бота: каждые 5 минут запускает endpoints/tick в Telegram Serverless,
-# чтобы бот рассылал напоминания и утренние/вечерние сводки.
+# Запасной ручной запуск такта планировщика (Actions → tick → Run workflow).
+# Основной будильник — Cloudflare Workers (cloudflare/worker.js), каждую минуту:
+# расписание GitHub на практике срабатывало раз в несколько часов.
 # Нужен секрет репозитория TGCLOUD_TOKEN (BotFather → бот → Serverless → CLI Access).
 name: tick
 
 on:
-  schedule:
-    - cron: '*/5 * * * *'   # такт планировщика
-    - cron: '17 3 * * 1'    # раз в неделю: не дать GitHub отключить расписание
   workflow_dispatch:
-
-concurrency:
-  group: tick
-  cancel-in-progress: false
 
 jobs:
   tick:
-    if: github.event.schedule != '17 3 * * 1'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     permissions:
@@ -37,15 +30,3 @@ jobs:
           fi
           mkdir -p .tgcloud
           npx tgcloud run endpoints/tick '{}' --ctx '{ initData: { user: { id: 0 } } }'
-
-  keepalive:
-    # В публичных репозиториях GitHub отключает расписание после 60 дней без коммитов.
-    # Повторное включение через API сбрасывает этот счётчик.
-    if: github.event.schedule == '17 3 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/tick.yml/enable"
