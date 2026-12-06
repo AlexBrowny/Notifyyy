@@ -87,6 +87,7 @@ export async function sendDigests(now) {
 export async function tick(now = S.nowTs()) {
   const reminders = await sendReminders(now)
   const digests = await sendDigests(now)
+  try { await S.recordTick(now) } catch (e) { console.warn('heartbeat failed', e) }
   return { reminders, digests, at: now }
 }
 

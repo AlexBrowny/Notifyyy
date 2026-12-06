@@ -53,3 +53,9 @@ export const completions = table('completions', {
 }, (t) => ({
   userIdx: index('idx_compl_user').on(t.userId, t.doneAt),
 }))
+
+// Служебные значения: например, время последних тактов планировщика (для проверки будильника).
+export const meta = table('meta', {
+  key: text('key').primaryKey(),
+  value: text('value'),
+})

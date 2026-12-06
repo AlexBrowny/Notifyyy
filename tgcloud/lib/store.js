@@ -95,6 +95,21 @@ export const completions = (userId, since, until = 4e12, limit = 1000) => all(
   'SELECT * FROM completions WHERE user_id = :u AND done_at >= :s AND done_at < :e ORDER BY done_at DESC LIMIT :lim',
   { u: userId, s: since, e: until, lim: limit })
 
+// ---------- meta ----------
+/** Запоминает время такта: последние 30 отметок, чтобы видеть, как часто срабатывает будильник. */
+export async function recordTick(now) {
+  const row = await get("SELECT value FROM meta WHERE key = 'ticks'")
+  let ticks = []
+  try { ticks = row ? JSON.parse(row.value) : [] } catch { ticks = [] }
+  ticks = [now, ...ticks].slice(0, 30)
+  await run("INSERT INTO meta (key, value) VALUES ('ticks', :v) ON CONFLICT(key) DO UPDATE SET value = excluded.value", { v: JSON.stringify(ticks) })
+}
+
+export async function recentTicks() {
+  const row = await get("SELECT value FROM meta WHERE key = 'ticks'")
+  try { return row ? JSON.parse(row.value) : [] } catch { return [] }
+}
+
 function pickKeys(o, keys) {
   const r = {}
   for (const k of keys) r[k] = o[k] === undefined ? null : o[k]
