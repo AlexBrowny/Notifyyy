@@ -111,7 +111,7 @@ export const repeatKb = (id) => ik(rows([
 export const nagKb = (id) => ik(rows([
   ...NAG_OPTIONS.map((m) => { const n = nagName(m); return btn(n[0].toUpperCase() + n.slice(1), T('ng', id, m)) }),
   btn('« Назад', T('open', id)),
-], 2, 2, 2, 1))
+], 3, 3, 3, 1, 1))
 
 export const deleteKb = (id) => ik([[btn('🗑 Да, удалить', T('delok', id)), btn('Нет', T('open', id))]])
 

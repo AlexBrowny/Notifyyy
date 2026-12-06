@@ -5,7 +5,7 @@
 //   priority?: 1|2|3, repeat?: 'none'|'daily'|'weekdays'|'weekly'|'monthly', nag?: минуты, note?, stage?: 'todo'|'doing' }] }
 import { EndpointError } from 'sdk'
 import * as S from '../lib/store.js'
-import { createTask, tzOf } from '../lib/logic.js'
+import { completeTask, createTask, tzOf } from '../lib/logic.js'
 import { PRIO_EMOJI, PRIO_NAG, REPEAT_NAME, esc, fmtDue } from '../lib/texts.js'
 import { localStr, parseLocalStr, toLocal, toTs } from '../lib/time.js'
 import { parse } from '../lib/timeparse.js'
@@ -33,25 +33,26 @@ export default async function (input, ctx) {
     if (!title) throw new EndpointError('Пустая задача', { code: 'EMPTY' })
     const priority = [1, 2, 3].includes(Number(raw.priority)) ? Number(raw.priority) : 2
     const nag = raw.nag != null ? Math.max(0, Number(raw.nag)) : PRIO_NAG[priority]
-    items.push({ title, due, priority, repeat: due ? (repeat || 'none') : 'none', nag, note: raw.note || null, stage: raw.stage === 'doing' ? 'doing' : 'todo' })
+    items.push({ title, due, priority, repeat: due ? (repeat || 'none') : 'none', nag, note: raw.note || null, stage: raw.stage === 'doing' ? 'doing' : 'todo', done: !!raw.done })
   }
-  const view = (t) => ({ title: t.title, due: t.due ? localStr(toLocal(t.due, tz)) : null, priority: t.priority, repeat: t.repeat, nag: t.nag })
+  const view = (t) => ({ title: t.title, done: !!t.done, due: t.due ? localStr(toLocal(t.due, tz)) : null, priority: t.priority, repeat: t.repeat, nag: t.nag })
   if (input.dryRun) return { user: user.user_id, tz, dryRun: true, tasks: items.map(view) }
 
   const created = []
   for (const it of items) {
-    const t = await createTask(user, { title: it.title, dueAt: it.due, priority: it.priority, repeat: it.repeat, nag: it.nag, note: it.note, stage: it.stage })
+    let t = await createTask(user, { title: it.title, dueAt: it.due, priority: it.priority, repeat: it.repeat, nag: it.nag, note: it.note, stage: it.stage })
+    if (it.done) { await completeTask(t, user, now); t = await S.getTask(t.id) }
     created.push(t)
   }
   if (input.notify !== false && created.length) {
     const lines = [`📥 <b>Добавлено задач: ${created.length}</b>`, '']
     for (const t of created) {
-      const when = t.due_at ? fmtDue(t.due_at, tz, now) : 'без срока'
+      const when = t.status === 'done' ? 'выполнено ✅' : t.due_at ? fmtDue(t.due_at, tz, now) : 'без срока'
       lines.push(`${PRIO_EMOJI[t.priority]} <b>${esc(t.title)}</b> — ${when}${t.repeat !== 'none' ? ' 🔁 ' + REPEAT_NAME[t.repeat].toLowerCase() : ''}`)
     }
     lines.push('', '<i>Напомню в срок и буду повторять, пока не отметишь ✅</i>')
     const w = webAppRow()
     await send(user.chat_id, lines.join('\n'), w ? ik([w]) : undefined)
   }
-  return { user: user.user_id, created: created.map((t) => ({ id: t.id, ...view({ ...t, due: t.due_at, nag: t.nag_minutes }) })) }
+  return { user: user.user_id, created: created.map((t) => ({ id: t.id, ...view({ ...t, due: t.due_at, nag: t.nag_minutes, done: t.status === 'done' }) })) }
 }

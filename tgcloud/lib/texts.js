@@ -8,7 +8,7 @@ export const REPEAT_NAME = {
   none: 'не повторять', daily: 'каждый день', weekdays: 'по будням',
   weekly: 'каждую неделю', monthly: 'каждый месяц',
 }
-export const NAG_OPTIONS = [5, 15, 30, 60, 180, 0]
+export const NAG_OPTIONS = [5, 15, 30, 60, 180, 360, 720, 1440, 0]
 export const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
 export const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа',
   'сентября', 'октября', 'ноября', 'декабря']
@@ -81,6 +81,7 @@ export function nagName(minutes) {
   if (!minutes) return 'один раз'
   if (minutes < 60) return `каждые ${minutes} мин`
   if (minutes === 60) return 'каждый час'
+  if (minutes === 1440) return 'раз в сутки'
   return `каждые ${Math.floor(minutes / 60)} ч`
 }
 
