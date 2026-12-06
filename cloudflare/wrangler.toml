@@ -1,0 +1,7 @@
+# Для деплоя из командной строки: npx wrangler deploy && npx wrangler secret put TGCLOUD_TOKEN
+name = "notifyyy-cron"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[triggers]
+crons = ["* * * * *"]

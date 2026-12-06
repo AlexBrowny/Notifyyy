@@ -78,6 +78,18 @@ tools/admin.sh listTasks                                     # активные 
 
 После добавления бот присылает сводку в Telegram. Приоритет: 1 — важно, 2 — обычно, 3 — не срочно.
 
+## Точный будильник: Cloudflare Workers (рекомендуется)
+
+GitHub запускает расписание нерегулярно: на практике раз в несколько часов. Cloudflare Cron Triggers
+срабатывают каждую минуту и бесплатны. Воркер — один файл [`cloudflare/worker.js`](cloudflare/worker.js):
+
+1. dash.cloudflare.com → **Workers & Pages → Create → Hello World** → имя `notifyyy-cron` → **Deploy**.
+2. **Edit code** → заменить код содержимым `cloudflare/worker.js` → **Deploy**.
+3. **Settings → Variables and Secrets → Add → Secret**: `TGCLOUD_TOKEN` = токен CLI Access.
+4. **Settings → Trigger events → Add → Cron Triggers**: `* * * * *`.
+
+Из командной строки: `cd cloudflare && npx wrangler deploy && npx wrangler secret put TGCLOUD_TOKEN`.
+
 ## Разработка
 
 ```bash
