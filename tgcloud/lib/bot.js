@@ -7,10 +7,12 @@ import {
   buildEvening, buildList, buildStats, buildToday, completeTask, createTask, moveUndoneToTomorrow,
   reopenTask, setDue, skipTask, snoozeTask, tzOf,
 } from './logic.js'
-import { HELP, PRAISE, PRIO_NAG, TIMEZONES, esc, fmtDue, pick, taskCard, tzLabel } from './texts.js'
+import { HELP, PRAISE, PRIO_EMOJI, PRIO_NAG, TIMEZONES, esc, fmtDue, pick, progressBar, taskCard, tzLabel } from './texts.js'
 import { parse } from './timeparse.js'
 import { hm, offsetMin, parseHHMM, toLocal, toTs } from './time.js'
 import { answer, del, edit, send } from './tg.js'
+import { onBulkCb, onBulkText, parseList, startBulk } from './bulk.js'
+import { ckProgress, encodeChecklist, getChecklist, splitLines } from './checklist.js'
 
 const localNow = (user) => toLocal(S.nowTs(), tzOf(user))
 const tzLabelOf = (tz) => tzLabel(tz, offsetMin(tz, S.nowTs()))
@@ -53,11 +55,15 @@ export async function onMessage(msg) {
     const arg = cmd === 'add' ? text.split(/\s+/).slice(1).join(' ') : ''
     if (arg) return quickAdd(user, chat, arg)
     await S.setState(user.user_id, { s: 'new_title' })
-    return send(chat, '✍️ <b>Что нужно сделать?</b>\n\nМожно сразу со временем, например:\n<i>Сдать отчёт завтра в 18:00</i>', K.cancelKb())
+    return send(chat, '✍️ <b>Что нужно сделать?</b>\n\nМожно сразу со временем, например:\n<i>Сдать отчёт завтра в 18:00</i>\n\n📋 Или пришли <b>список</b> — каждая задача с новой строки, я спрошу важность и срок для каждой.', K.cancelKb())
   }
   if (cmd) return send(chat, 'Не знаю такой команды. /help — список команд.')
 
   const st = S.getState(user)
+  if (!st || ['new_title', 'new_deadline', 'bulk'].includes(st.s)) {
+    const items = parseList(text, localNow(user))
+    if (items) return startBulk(user, chat, items)
+  }
   if (st) return onStateInput(user, chat, text, st)
   return quickAdd(user, chat, text)
 }
@@ -140,6 +146,17 @@ async function onStateInput(user, chat, text, st) {
     return send(chat, taskCard(t2, tz, S.nowTs(), '📅 Срок обновлён'), K.taskKb(t2))
   }
   if (st.s === 'setting') return settingValue(user, chat, text, st.key)
+  if (st.s === 'bulk') return onBulkText(user, chat, text, st)
+  if (st.s === 'add_sub') {
+    await S.setState(user.user_id, null)
+    const t = await S.getTask(st.tid, user.user_id)
+    if (!t || t.status === 'deleted') return
+    const add = splitLines(text)
+    if (!add.length) return send(chat, 'Пусто — пришли пункты текстом, каждый с новой строки.')
+    await S.updateTask(t.id, { checklist: encodeChecklist([...getChecklist(t), ...add.map((x) => ({ t: x, d: 0 }))]) })
+    const t2 = await S.getTask(t.id)
+    return send(chat, ckText(t2, false, `➕ Добавлено пунктов: ${add.length}`), K.checklistKb(t2))
+  }
   if (st.s === 'new_priority' || st.s === 'new_repeat') {
     return send(chat, 'Выбери вариант кнопкой выше 👆 или нажми /cancel')
   }
@@ -162,6 +179,7 @@ export async function onCallback(cq) {
     return answer(cq.id)
   }
   if (kind === 's') return onSettingsCb(cq, user, chat, mid, a, b)
+  if (kind === 'b') return onBulkCb(cq, user, chat, mid, a, b)
   if (kind === 't') return onTaskCb(cq, user, chat, mid, a, Number(b), c)
   return answer(cq.id)
 }
@@ -292,6 +310,23 @@ async function onTaskCb(cq, user, chat, mid, a, id, v) {
       await edit(chat, mid, '🔔 <b>Как часто напоминать, пока задача не выполнена?</b>', K.nagKb(id)); break
     case 'ng':
       await S.updateTask(id, { nag_minutes: Number(v) }); await card(chat, mid, await fresh(), user); break
+    case 'ckm':
+      await S.setState(user.user_id, null); await edit(chat, mid, ckText(t), K.checklistKb(t)); break
+    case 'ckdm':
+      await edit(chat, mid, ckText(t, true), K.checklistKb(t, true)); break
+    case 'ck': case 'ckd': {
+      const ck = getChecklist(t), i = Number(v)
+      if (!ck[i]) return answer(cq.id, 'Пункт уже изменён — обнови список', true)
+      let note
+      if (a === 'ck') { ck[i].d = ck[i].d ? 0 : 1; note = ck[i].d ? '✅ Отмечено' : '↩️ Отметка снята' } else { ck.splice(i, 1); note = '🗑 Удалено' }
+      await S.updateTask(id, { checklist: encodeChecklist(ck) })
+      const t2 = await fresh(), p = ckProgress(getChecklist(t2))
+      await edit(chat, mid, ckText(t2, a === 'ckd'), K.checklistKb(t2, a === 'ckd'))
+      return answer(cq.id, a === 'ck' && p.total && p.done === p.total ? '🎉 Все подзадачи готовы!' : note)
+    }
+    case 'cka':
+      await S.setState(user.user_id, { s: 'add_sub', tid: id })
+      await send(chat, `➕ <b>Подзадачи для «${esc(t.title)}»</b>\n\nПришли пункты — каждый с новой строки, например:\n<i>Найти специалиста\nСравнить серверы\nПосчитать бюджет</i>`, K.cancelKb()); break
     case 'del':
       await edit(chat, mid, `🗑 Удалить задачу «${esc(t.title)}»?`, K.deleteKb(id)); break
     case 'delok':
@@ -300,6 +335,20 @@ async function onTaskCb(cq, user, chat, mid, a, id, v) {
       await edit(chat, mid, `🗑 <s>${esc(t.title)}</s> — удалено.`); break
   }
   return answer(cq.id)
+}
+
+/** Экран подзадач задачи. */
+function ckText(t, delMode = false, header) {
+  const ck = getChecklist(t), p = ckProgress(ck)
+  const lines = []
+  if (header) lines.push(header, '')
+  lines.push(`☑️ <b>Подзадачи</b> · ${PRIO_EMOJI[t.priority]} <b>${esc(t.title)}</b>`, '')
+  if (!ck.length) lines.push('Пока пусто. Нажми «➕ Добавить» и пришли пункты — каждый с новой строки.')
+  else {
+    lines.push(`Готово: <b>${p.done} из ${p.total}</b>`, progressBar(p.done, p.total), '')
+    lines.push(delMode ? '<i>Нажми на пункт, чтобы удалить его.</i>' : '<i>Нажми на пункт, чтобы отметить.</i>')
+  }
+  return lines.join('\n')
 }
 
 // ======================= настройки =======================

@@ -7,6 +7,8 @@ import { PRIO_NAG, REPEAT_NAME, TIMEZONES, tzLabel } from './texts.js'
 import { localStr, offsetMin, parseHHMM, parseLocalStr, toLocal, toTs } from './time.js'
 import { parse } from './timeparse.js'
 import { del } from './tg.js'
+import { encodeChecklist, getChecklist } from './checklist.js'
+import { schedulerStatus } from './watchdog.js'
 
 const ACCENTS = new Set(['forest', 'ocean', 'plum', 'ember'])
 
@@ -23,6 +25,7 @@ function taskJson(t, tz) {
   return {
     id: t.id, title: t.title, note: t.note, priority: t.priority, repeat: t.repeat, nag: t.nag_minutes,
     status: t.status, stage: t.stage, due: ls(t.due_at, tz), done: ls(t.done_at, tz), reminders: t.remind_count,
+    checklist: getChecklist(t),
   }
 }
 
@@ -35,6 +38,7 @@ export async function buildState(user) {
   const comps = await S.completions(user.user_id, now - 62 * 86400, 4e12, 100000)
   // Массив, а не { 1:…, 2:…, 3:… }: платформа не передаёт объекты с числовыми ключами.
   const byPrio = [0, 0, 0, 0] // индекс = приоритет 1..3
+  const sched = await schedulerStatus(now)
   for (const c of comps) if (c.done_at >= now - 30 * 86400) byPrio[c.priority || 2]++
   return {
     now: ls(now, tz),
@@ -48,6 +52,7 @@ export async function buildState(user) {
     history: comps.slice(0, 300).map((c) => ({ title: c.title, priority: c.priority, done: ls(c.done_at, tz), on_time: !!c.on_time })),
     by_day: st.byDay,
     by_priority: byPrio,
+    scheduler: { ok: sched.ok, last: ls(sched.last, tz) },
     stats: {
       today: st.today, week: st.week, month: st.month, total: st.total, on_time: st.on_time,
       streak: st.streak, best_streak: st.best_streak, active: st.active, doing: st.doing, overdue: st.overdue,
@@ -79,6 +84,7 @@ export async function createFromApp(input, ctx) {
   await createTask(user, {
     title, dueAt: due, priority: prio, repeat, nag,
     note: String(input.note || '').trim() || null, stage: input.stage === 'doing' ? 'doing' : 'todo',
+    checklist: encodeChecklist(input.checklist),
   })
   return buildState(user)
 }
@@ -96,6 +102,13 @@ export async function taskOp(input, ctx) {
     case 'skip': await dropReminder(); await skipTask(t, user); break
     case 'snooze': await snoozeTask(t, user, String(input.value ?? '60')); break
     case 'delete': await dropReminder(); await S.deleteTask(t.id); break
+    case 'check': { // отметить / снять отметку с подзадачи по номеру
+      const ck = getChecklist(t), i = Number(input.value)
+      if (!ck[i]) throw new EndpointError('Подзадача не найдена', { code: 'NOT_FOUND' })
+      ck[i].d = ck[i].d ? 0 : 1
+      await S.updateTask(t.id, { checklist: encodeChecklist(ck) })
+      break
+    }
     case 'update': {
       const f = input.fields || {}
       const upd = {}
@@ -105,6 +118,7 @@ export async function taskOp(input, ctx) {
       if ('nag' in f && Number.isFinite(Number(f.nag))) upd.nag_minutes = Math.max(0, Number(f.nag))
       if (f.stage === 'todo' || f.stage === 'doing') upd.stage = f.stage
       if (REPEAT_NAME[f.repeat]) upd.repeat = f.repeat
+      if (Array.isArray(f.checklist)) upd.checklist = encodeChecklist(f.checklist)
       if (Object.keys(upd).length) await S.updateTask(t.id, upd)
       if ('due' in f) {
         const due = localToTs(f.due, tz)

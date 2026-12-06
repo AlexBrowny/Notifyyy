@@ -20,6 +20,11 @@ for (const t of Object.values(schema)) for (const q of t.ddl) sqlite.exec(q)
 // Часы: Ташкент (UTC+5). 2026-12-03 10:00 по Ташкенту = 05:00 UTC.
 let NOW = Date.UTC(2026, 11, 3, 5, 0) / 1000
 Date.now = () => NOW * 1000
+// Тесты перематывают время; чтобы сторож будильника не вмешивался, «будильник» считается живым
+// (отметка такта = текущее время). Сторож проверяется отдельно в tests/features.test.js.
+const heartbeat = () => sqlite.prepare("INSERT INTO meta (key, value) VALUES ('ticks', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([NOW]))
+const setNow = (t) => { NOW = t; heartbeat() }
+heartbeat()
 const at = (y, mo, d, h, mi = 0) => Date.UTC(y, mo - 1, d, h - 5, mi) / 1000 // местное → UTC ts
 
 const UID = 777
@@ -70,7 +75,7 @@ test('быстрое добавление с временем → карточк
 
 test('такт: напоминание в срок, повтор через 15 мин, удаление старого', async () => {
   const id = tasks().at(-1).id
-  NOW = at(2026, 12, 4, 10, 0)
+  setNow(at(2026, 12, 4, 10, 0))
   calls.length = 0
   const r1 = await tickEp({}, { initData: { user: { id: 0 } } })
   assert.equal(r1.reminders, 1)
@@ -81,9 +86,9 @@ test('такт: напоминание в срок, повтор через 15 �
   assert.equal(t.next_remind_at, NOW + 15 * 60)
   const firstMsg = t.last_msg_id
 
-  NOW += 5 * 60
+  setNow(NOW + 5 * 60)
   assert.equal((await tickEp({}, { initData: { user: { id: 0 } } })).reminders, 0, 'рано')
-  NOW += 10 * 60
+  setNow(NOW + 10 * 60)
   calls.length = 0
   assert.equal((await tickEp({}, { initData: { user: { id: 0 } } })).reminders, 1)
   assert.ok(calls.some((c) => c.method === 'deleteMessage' && c.message_id === firstMsg))
@@ -105,7 +110,7 @@ test('такт запрещён для обычных пользователей
 })
 
 test('пошаговое создание: текст → срок → важность → повтор', async () => {
-  NOW = at(2026, 12, 4, 11, 0)
+  setNow(at(2026, 12, 4, 11, 0))
   await msg('➕ Новая задача')
   assert.match(last('sendMessage').text, /Что нужно сделать/)
   await msg('Спортзал')
@@ -136,13 +141,13 @@ test('устаревшая кнопка формы — понятный отве
 })
 
 test('тихие часы откладывают повторные напоминания до утра', async () => {
-  NOW = at(2026, 12, 4, 22, 0)
+  setNow(at(2026, 12, 4, 22, 0))
   await msg('Выключить утюг сегодня в 22:30')
   const t = tasks().at(-1)
-  NOW = at(2026, 12, 4, 22, 30)
+  setNow(at(2026, 12, 4, 22, 30))
   await tickEp({}, { initData: { user: { id: 0 } } }) // первое — приходит
   assert.equal(task(t.id).remind_count, 1)
-  NOW = at(2026, 12, 4, 23, 5)
+  setNow(at(2026, 12, 4, 23, 5))
   await tickEp({}, { initData: { user: { id: 0 } } })
   assert.equal(task(t.id).remind_count, 1, 'в тихие часы не шлём')
   assert.equal(task(t.id).next_remind_at, at(2026, 12, 5, 8, 0))
@@ -151,16 +156,16 @@ test('тихие часы откладывают повторные напоми
 })
 
 test('утренний и вечерний дайджесты — по одному разу в день', async () => {
-  NOW = at(2026, 12, 6, 9, 1)
+  setNow(at(2026, 12, 6, 9, 1))
   calls.length = 0
   const r = await tickEp({}, { initData: { user: { id: 0 } } })
   assert.ok(r.digests >= 1)
   assert.ok(calls.some((c) => c.method === 'sendMessage' && /Доброе утро, Али/.test(c.text)))
-  NOW += 120
+  setNow(NOW + 120)
   calls.length = 0
   await tickEp({}, { initData: { user: { id: 0 } } })
   assert.ok(!calls.some((c) => /Доброе утро/.test(c.text || '')), 'повторно не шлём')
-  NOW = at(2026, 12, 6, 21, 3)
+  setNow(at(2026, 12, 6, 21, 3))
   calls.length = 0
   await tickEp({}, { initData: { user: { id: 0 } } })
   assert.ok(calls.some((c) => c.method === 'sendMessage' && /Итоги дня/.test(c.text)))
@@ -187,7 +192,7 @@ test('меню: сегодня, список, статистика, настро
 
 test('Mini App: state / createTask / taskOp / saveSettings', async () => {
   await settingsEp({ tz: 'Asia/Tashkent' }, ctx)
-  NOW = at(2026, 12, 7, 12, 0)
+  setNow(at(2026, 12, 7, 12, 0))
   await assert.rejects(() => stateEp({}, {}), /Unauthorized/)
   let st = await stateEp({}, ctx)
   assert.equal(st.now, '2026-12-07T12:00')
@@ -238,7 +243,7 @@ test('Mini App: state / createTask / taskOp / saveSettings', async () => {
 })
 
 test('заблокировавший бота пользователь отключается', async () => {
-  NOW = at(2026, 12, 8, 10, 0)
+  setNow(at(2026, 12, 8, 10, 0))
   await createEp({ title: 'Проверка', due: '2026-12-08T10:00' }, ctx)
   failures.set(UID, 403)
   try {

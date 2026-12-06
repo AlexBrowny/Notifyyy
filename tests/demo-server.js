@@ -8,6 +8,7 @@ import { sqlite } from './mock/sdk.js'
 import * as schema from '../tgcloud/schema.js'
 import * as S from '../tgcloud/lib/store.js'
 import { completeTask, createTask } from '../tgcloud/lib/logic.js'
+import { encodeChecklist } from '../tgcloud/lib/checklist.js'
 
 for (const t of Object.values(schema)) for (const q of t.ddl) sqlite.exec(q)
 
@@ -38,9 +39,12 @@ async function seed() {
     ['Позвонить врачу', 2, 5 * H, 'none', 'doing'], ['Продлить страховку', 1, 4 * D, 'none', 'todo'],
     ['Планёрка', 3, D + 2 * H, 'weekly', 'todo'], ['Выучить 10 слов', 3, null, 'none', 'todo'],
   ]
+  const CK = { 'Сдать квартальный отчёт': [{ t: 'Собрать цифры по продажам', d: 1 }, { t: 'Свести таблицу', d: 1 }, { t: 'Написать выводы', d: 0 }] }
   for (const [title, p, off, repeat, stage] of active) {
-    await createTask(user, { title, priority: p, dueAt: off == null ? null : now + off, repeat, stage })
+    await createTask(user, { title, priority: p, dueAt: off == null ? null : now + off, repeat, stage, checklist: encodeChecklist(CK[title]) })
   }
+  // DEMO_NO_TICK=1 — показать плашку «будильник не работает»
+  if (!process.env.DEMO_NO_TICK) await S.recordTick(now)
 }
 
 const server = http.createServer(async (req, res) => {

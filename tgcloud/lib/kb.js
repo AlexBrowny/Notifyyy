@@ -3,6 +3,7 @@
 import { WEBAPP_URL } from './config.js'
 import { NAG_OPTIONS, PRIO_EMOJI, PRIO_NAME, REPEAT_NAME, TIMEZONES, nagName } from './texts.js'
 import { addDays, addMinutes, mk } from './time.js'
+import { ckProgress, getChecklist } from './checklist.js'
 
 export const MENU = {
   NEW: '➕ Новая задача', TODAY: '📅 Сегодня', LIST: '📋 Мои задачи',
@@ -87,12 +88,35 @@ export function taskKb(t) {
   const b = [
     btn('✅ Выполнено', T('done', id)), btn('😴 Отложить', T('snzm', id)),
     t.stage === 'doing' ? btn('⏸ Вернуть в «К выполнению»', T('stage', id, 'todo')) : btn('▶️ Взять в работу', T('stage', id, 'doing')),
+    btn(ckLabel(t), T('ckm', id)),
     btn('✏️ Текст', T('title', id)), btn('📅 Срок', T('duem', id)),
     btn(`🎯 ${PRIO_NAME[t.priority]}`, T('prm', id)), btn('🔁 Повтор', T('rpm', id)),
     btn(`🔔 ${nagName(t.nag_minutes)}`, T('ngm', id)), btn('🗑 Удалить', T('del', id)),
     btn('« К списку', 'l:active:0'),
   ]
-  return ik(rows(b, 2, 1, 2, 2, 2, 1))
+  return ik(rows(b, 2, 1, 1, 2, 2, 2, 1))
+}
+
+function ckLabel(t) {
+  const ck = getChecklist(t)
+  if (!ck.length) return '☑️ Подзадачи'
+  const p = ckProgress(ck)
+  return `☑️ Подзадачи ${p.done}/${p.total}`
+}
+
+/** Экран подзадач: нажатие на пункт отмечает его; в режиме удаления — удаляет. */
+export function checklistKb(t, delMode = false) {
+  const id = t.id, ck = getChecklist(t)
+  const short = (s) => (s.length <= 40 ? s : s.slice(0, 39) + '…')
+  const kb = []
+  const p = ckProgress(ck)
+  if (!delMode && p.total && p.done === p.total && t.status === 'active') kb.push([btn('✅ Всё готово — закрыть задачу', T('done', id))])
+  ck.forEach((x, i) => kb.push([delMode ? btn(`🗑 ${short(x.t)}`, T('ckd', id, i)) : btn(`${x.d ? '✅' : '☐'} ${short(x.t)}`, T('ck', id, i))]))
+  kb.push(delMode
+    ? [btn('✔️ Готово', T('ckm', id))]
+    : [btn('➕ Добавить', T('cka', id)), ...(ck.length ? [btn('🗑 Удалить', T('ckdm', id))] : [])])
+  kb.push([btn('« К задаче', T('open', id))])
+  return ik(kb)
 }
 
 export const snoozeKb = (id, a = 'sz') => ik(rows([

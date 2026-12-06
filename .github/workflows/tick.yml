@@ -1,14 +1,23 @@
-# Запасной ручной запуск такта планировщика (Actions → tick → Run workflow).
-# Основной будильник — Cloudflare Workers (cloudflare/worker.js), каждую минуту:
-# расписание GitHub на практике срабатывало раз в несколько часов.
+# Запасная проверка будильника. Основной будильник — Cloudflare Workers (cloudflare/worker.js),
+# каждую минуту. GitHub запускает расписание нерегулярно (раз в несколько часов), поэтому здесь
+# только сторож: если Cloudflare молчит больше 15 минут, бот предупредит владельца и выполнит такт.
+# Ручной запуск (Actions → tick → Run workflow) выполняет обычный такт.
 # Нужен секрет репозитория TGCLOUD_TOKEN (BotFather → бот → Serverless → CLI Access).
 name: tick
 
 on:
+  schedule:
+    - cron: '23 * * * *'   # сторож (фактически GitHub запускает реже)
+    - cron: '17 3 * * 1'   # раз в неделю: не дать GitHub отключить расписание
   workflow_dispatch:
+
+concurrency:
+  group: tick
+  cancel-in-progress: false
 
 jobs:
   tick:
+    if: github.event.schedule != '17 3 * * 1'
     runs-on: ubuntu-latest
     timeout-minutes: 4
     permissions:
@@ -23,10 +32,22 @@ jobs:
       - name: Run tick
         env:
           TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+          ARGS: ${{ github.event_name == 'schedule' && '{ watchdog: true }' || '{}' }}
         run: |
           if [ -z "$TGCLOUD_TOKEN" ]; then
             echo "::error::Добавьте секрет TGCLOUD_TOKEN: Settings → Secrets and variables → Actions"
             exit 1
           fi
           mkdir -p .tgcloud
-          npx tgcloud run endpoints/tick '{}' --ctx '{ initData: { user: { id: 0 } } }'
+          npx tgcloud run endpoints/tick "$ARGS" --ctx '{ initData: { user: { id: 0 } } }'
+
+  keepalive:
+    # В публичных репозиториях GitHub отключает расписание после 60 дней без коммитов.
+    if: github.event.schedule == '17 3 * * 1'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/tick.yml/enable"

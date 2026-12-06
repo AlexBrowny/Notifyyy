@@ -36,6 +36,7 @@ export const tasks = table('tasks', {
   stage: text('stage').default('todo'),
   createdAt: integer('created_at'),
   doneAt: integer('done_at'),
+  checklist: text('checklist'), // JSON: [{ t: 'подзадача', d: 0|1 }]
 }, (t) => ({
   remindIdx: index('idx_tasks_remind').on(t.status, t.nextRemindAt),
   userIdx: index('idx_tasks_user').on(t.userId, t.status),

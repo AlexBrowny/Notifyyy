@@ -212,6 +212,7 @@
         <div><h1>${hello}${S.user.name ? ", " + esc(S.user.name) : ""}!</h1><p>Планируй, выполняй и держи всё под контролем.</p></div>
         <div style="display:flex;gap:8px"><button class="btn btn-primary" id="addBtn">${ic("plus")} Задача</button></div>
       </div>
+      ${S.scheduler && !S.scheduler.ok ? `<div class="card alert-card"><b>⚠️ Будильник не работает</b><span>${S.scheduler.last ? "Последний запуск: " + fmtDue(S.scheduler.last).toLowerCase() + "." : "Будильник ещё не запускался."} Напоминания по расписанию не приходят — проверьте воркер <code>notifyyy-cron</code> в Cloudflare (Cron <code>* * * * *</code> и секрет TGCLOUD_TOKEN).</span></div>` : ""}
       <div class="grid stats">
         ${statCard("Активные задачи", st.active, `${ic("zap")}`, `<i>↑</i> ${st.week} ${plural(st.week, "выполнена", "выполнено", "выполнено")} за неделю`, "hero", 0)}
         ${statCard("Выполнено", st.month, "", `<i>✓</i> за 30 дней · всего ${st.total}`, "", 1)}
@@ -348,6 +349,12 @@
     v.querySelectorAll("[data-filter]").forEach((b) => (b.onclick = () => { taskFilter = b.dataset.filter; animateNext = false; render(); haptic(); }));
     dnd(v);
   }
+  function ckBadge(t) {
+    const ck = t.checklist || [];
+    if (!ck.length) return "";
+    const d = ck.filter((x) => x.d).length;
+    return `<span class="ck-badge ${d === ck.length ? "full" : ""}">${ic("check")} ${d}/${ck.length}</span>`;
+  }
   function taskCard(t, i) {
     const over = isOver(t), done = t.status === "done";
     const total = t.nag ? Math.max(1, t.reminders) : 0;
@@ -356,7 +363,7 @@
       <b>${esc(t.title)}</b>${t.note ? `<div class="note">${esc(t.note)}</div>` : ""}
       <div class="tcard-foot">
         <span class="${over ? "over" : ""}">${ic(done ? "check" : "clock")} ${done ? "Готово " + fmtDue(t.done).toLowerCase() : fmtDue(t.due)}</span>
-        ${done ? "" : `<span>${ic("bell")} ${t.reminders}</span><button class="check" data-done="${t.id}" aria-label="Выполнено">${ic("check")}</button>`}
+        ${ckBadge(t)}${done ? "" : `<span>${ic("bell")} ${t.reminders}</span><button class="check" data-done="${t.id}" aria-label="Выполнено">${ic("check")}</button>`}
       </div>
       ${!done && t.reminders > 0 ? `<div class="progress"><i style="width:${Math.min(100, total * 12)}%;background:${t.reminders > 3 ? "var(--red)" : "var(--accent-mid)"}"></i></div>` : ""}
     </div>`;
@@ -637,7 +644,7 @@
     const t = id ? S.tasks.find((x) => x.id === id) : null;
     const n = now();
     const due = t ? D(t.due) : presetDate;
-    const f = { title: t ? t.title : "", note: t ? t.note || "" : "", priority: t ? t.priority : 2, repeat: t ? t.repeat : "none", nag: t ? t.nag : PRIO_NAG[2], stage: t ? t.stage : "todo", date: due ? ymd(due) : "", time: due ? hm(due) : "" };
+    const f = { ck: t ? (t.checklist || []).map((x) => ({ ...x })) : [], title: t ? t.title : "", note: t ? t.note || "" : "", priority: t ? t.priority : 2, repeat: t ? t.repeat : "none", nag: t ? t.nag : PRIO_NAG[2], stage: t ? t.stage : "todo", date: due ? ymd(due) : "", time: due ? hm(due) : "" };
     let nagTouched = !!t;
     const done = t && t.status === "done";
     const quick = [["+1ч", () => new Date(n.getTime() + 36e5)], ["+3ч", () => new Date(n.getTime() + 3 * 36e5)], ["Сегодня 18:00", () => new Date(n.getFullYear(), n.getMonth(), n.getDate(), 18, 0)], ["Завтра 9:00", () => new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 9, 0)], ["Без срока", () => null]];
@@ -652,6 +659,10 @@
       <label class="form-row"><span>Что сделать</span><input class="field" id="fTitle" maxlength="200" placeholder="Например: Оплатить интернет завтра в 10:00" value="${esc(f.title)}"></label>
       ${t ? "" : `<div class="hint" style="margin:-8px 0 12px">Можно написать время прямо в тексте — я пойму.</div>`}
       <label class="form-row"><span>Заметка</span><textarea class="field" id="fNote" rows="2" placeholder="Подробности (необязательно)">${esc(f.note)}</textarea></label>
+      <div class="form-row"><span>Подзадачи <em id="ckCount"></em></span>
+        <div class="ck-list" id="ckList"></div>
+        <div class="ck-add"><input class="field" id="ckInput" maxlength="120" placeholder="Добавить подзадачу"><button class="icon-btn" id="ckAdd" aria-label="Добавить">${ic("plus")}</button></div>
+      </div>
       <div class="form-row"><span>Срок и напоминание</span>
         <div class="row2"><input type="date" class="field" id="fDate" value="${f.date}"><input type="time" class="field" id="fTime" value="${f.time}"></div>
         <div class="quick">${quick.map(([l], i) => `<button data-q="${i}">${l}</button>`).join("")}</div></div>
@@ -673,12 +684,44 @@
     $("#shClose").onclick = closeSheet;
     if (!t) setTimeout(() => $("#fTitle").focus(), 350);
 
+    // подзадачи: у существующей задачи каждое изменение сохраняется сразу
+    let ckSave = Promise.resolve();
+    const persistCk = () => {
+      if (!t || done) return;
+      const list = f.ck.map((x) => ({ ...x }));
+      ckSave = ckSave.then(() => api(`/api/tasks/${t.id}`, { action: "update", fields: { checklist: list } }))
+        .then((d) => { apply(d); animateNext = false; render(); })
+        .catch((e) => toast("Ошибка: " + e.message));
+    };
+    const renderCk = () => {
+      const d = f.ck.filter((x) => x.d).length;
+      $("#ckCount").textContent = f.ck.length ? `${d}/${f.ck.length}` : "";
+      $("#ckList").innerHTML = f.ck.map((x, i) => `<div class="ck-item ${x.d ? "on" : ""}"><button class="ck-box" data-ck="${i}" aria-label="Отметить">${ic("check")}</button><span>${esc(x.t)}</span><button class="ck-del" data-ckdel="${i}" aria-label="Удалить">${ic("x")}</button></div>`).join("");
+      $("#ckList").querySelectorAll("[data-ck]").forEach((b) => (b.onclick = () => {
+        const x = f.ck[+b.dataset.ck]; x.d = x.d ? 0 : 1; renderCk(); persistCk();
+        haptic(x.d && f.ck.every((y) => y.d) ? "success" : "light");
+        if (x.d && f.ck.every((y) => y.d) && t && !done) toast("Все подзадачи готовы 🎉 Можно закрыть задачу");
+      }));
+      $("#ckList").querySelectorAll("[data-ckdel]").forEach((b) => (b.onclick = () => { f.ck.splice(+b.dataset.ckdel, 1); renderCk(); persistCk(); haptic(); }));
+    };
+    const addCk = () => {
+      const lines = $("#ckInput").value.split(/\n/).map((x) => x.trim()).filter(Boolean);
+      if (!lines.length) return;
+      lines.forEach((x) => f.ck.push({ t: x.slice(0, 120), d: 0 }));
+      $("#ckInput").value = ""; renderCk(); persistCk(); haptic();
+    };
+    $("#ckAdd").onclick = addCk;
+    $("#ckInput").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); addCk(); } };
+    renderCk();
+
     $("#shSave").onclick = async () => {
       const title = $("#fTitle").value.trim();
       if (!title) { $("#fTitle").focus(); toast("Напиши, что нужно сделать"); return; }
       const date = $("#fDate").value, time = $("#fTime").value;
       const dueS = date ? `${date}T${time || "09:00"}` : null;
-      const body = { title, note: $("#fNote").value, priority: f.priority, repeat: dueS ? f.repeat : "none", nag: f.nag, stage: f.stage, due: dueS };
+      if ($("#ckInput").value.trim()) addCk();
+      const body = { title, note: $("#fNote").value, priority: f.priority, repeat: dueS ? f.repeat : "none", nag: f.nag, stage: f.stage, due: dueS, checklist: f.ck };
+      await ckSave;
       try {
         if (t) apply(await api(`/api/tasks/${t.id}`, { action: "update", fields: body }));
         else apply(await api("/api/tasks", { ...body, smart: !dueS }));

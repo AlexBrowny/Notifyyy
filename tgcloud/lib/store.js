@@ -10,7 +10,7 @@ export const nowTs = () => Math.floor(Date.now() / 1000)
 const USER_FIELDS = new Set(['chat_id', 'name', 'tz', 'morning', 'evening', 'quiet_start', 'quiet_end',
   'accent', 'week_start', 'last_morning', 'last_evening', 'active', 'state'])
 const TASK_FIELDS = new Set(['title', 'note', 'due_at', 'priority', 'repeat', 'nag_minutes', 'next_remind_at',
-  'remind_count', 'last_msg_id', 'status', 'stage', 'done_at'])
+  'remind_count', 'last_msg_id', 'status', 'stage', 'done_at', 'checklist'])
 
 function setClause(fields, allowed) {
   const keys = Object.keys(fields).filter((k) => allowed.has(k))
@@ -20,6 +20,8 @@ function setClause(fields, allowed) {
 // ---------- users ----------
 export const getUser = (userId) => get('SELECT * FROM users WHERE user_id = :u', { u: userId })
 export const activeUsers = () => all('SELECT * FROM users WHERE active = 1')
+/** Владелец бота — тот, кто первым нажал /start: ему приходят служебные предупреждения. */
+export const ownerUser = () => get('SELECT * FROM users WHERE active = 1 ORDER BY created_at, user_id LIMIT 1')
 
 export async function updateUser(userId, fields) {
   const { keys, sql } = setClause(fields, USER_FIELDS)
@@ -50,10 +52,10 @@ export const getState = (user) => { try { return user.state ? JSON.parse(user.st
 export const setState = (userId, st) => updateUser(userId, { state: st ? JSON.stringify(st) : null })
 
 // ---------- tasks ----------
-export async function addTask(userId, { title, dueAt = null, priority = 2, repeat = 'none', nag = 30, note = null, stage = 'todo' }) {
-  const r = await run('INSERT INTO tasks (user_id, title, note, due_at, priority, repeat, nag_minutes, next_remind_at, remind_count, status, stage, created_at) ' +
-    "VALUES (:u, :title, :note, :due, :prio, :rep, :nag, :due, 0, 'active', :stage, :t)",
-  { u: userId, title, note, due: dueAt, prio: priority, rep: repeat, nag, stage, t: nowTs() })
+export async function addTask(userId, { title, dueAt = null, priority = 2, repeat = 'none', nag = 30, note = null, stage = 'todo', checklist = null }) {
+  const r = await run('INSERT INTO tasks (user_id, title, note, due_at, priority, repeat, nag_minutes, next_remind_at, remind_count, status, stage, created_at, checklist) ' +
+    "VALUES (:u, :title, :note, :due, :prio, :rep, :nag, :due, 0, 'active', :stage, :t, :ck)",
+  { u: userId, title, note, due: dueAt, prio: priority, rep: repeat, nag, stage, t: nowTs(), ck: checklist })
   return getTask(r.lastInsertRowid)
 }
 
@@ -96,6 +98,15 @@ export const completions = (userId, since, until = 4e12, limit = 1000) => all(
   { u: userId, s: since, e: until, lim: limit })
 
 // ---------- meta ----------
+export async function getMeta(key) {
+  const row = await get('SELECT value FROM meta WHERE key = :k', { k: key })
+  return row ? row.value : null
+}
+export async function setMeta(key, value) {
+  if (value == null) await run('DELETE FROM meta WHERE key = :k', { k: key })
+  else await run('INSERT INTO meta (key, value) VALUES (:k, :v) ON CONFLICT(key) DO UPDATE SET value = excluded.value', { k: key, v: String(value) })
+}
+
 /** Запоминает время такта: последние 30 отметок, чтобы видеть, как часто срабатывает будильник. */
 export async function recordTick(now) {
   const row = await get("SELECT value FROM meta WHERE key = 'ticks'")

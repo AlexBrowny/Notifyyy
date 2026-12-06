@@ -8,6 +8,7 @@ import { buildEvening, buildToday, tzOf } from './logic.js'
 import { reminderText } from './texts.js'
 import { addDays, mk, toLocal, toTs, ymd } from './time.js'
 import { del, send } from './tg.js'
+import { schedulerRecovered, schedulerStatus, watchdog } from './watchdog.js'
 
 const DIGEST_WINDOW = 2 * 3600
 
@@ -87,11 +88,25 @@ export async function sendDigests(now) {
 export async function tick(now = S.nowTs()) {
   const reminders = await sendReminders(now)
   const digests = await sendDigests(now)
-  try { await S.recordTick(now) } catch (e) { console.warn('heartbeat failed', e) }
+  try { await S.recordTick(now); await schedulerRecovered() } catch (e) { console.warn('heartbeat failed', e) }
   return { reminders, digests, at: now }
+}
+
+/**
+ * Запасная проверка (GitHub, раз в несколько часов): если основной будильник молчит —
+ * предупредить владельца и выполнить такт за него, не записывая его как «живой».
+ */
+export async function backupTick(now = S.nowTs()) {
+  const st = await schedulerStatus(now)
+  if (st.ok) return { ok: true, last: st.last }
+  const w = await watchdog(now)
+  const reminders = await sendReminders(now)
+  const digests = await sendDigests(now)
+  return { ok: false, last: st.last, warned: !!w.warned, reminders, digests }
 }
 
 /** Быстрый такт при действиях пользователя: ошибки не мешают ответу. */
 export async function opportunisticTick() {
   try { await sendReminders(S.nowTs(), 20) } catch (e) { console.warn('tick skipped', e) }
+  try { await watchdog() } catch (e) { console.warn('watchdog skipped', e) }
 }

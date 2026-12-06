@@ -1,5 +1,6 @@
 // Тексты и форматирование сообщений.
 import { dayDiff, hm, pad, toLocal, wdMon } from './time.js'
+import { ckProgress, getChecklist } from './checklist.js'
 
 export const PRIO_EMOJI = { 1: '🔴', 2: '🟡', 3: '🟢' }
 export const PRIO_NAME = { 1: 'Важно', 2: 'Обычно', 3: 'Не срочно' }
@@ -98,6 +99,13 @@ export function taskCard(t, tz, now, header) {
   if (header) lines.push(header, '')
   lines.push(`${t.status === 'done' ? '✅ ' : ''}${PRIO_EMOJI[t.priority]} <b>${esc(t.title)}</b>`)
   if (t.note) lines.push(`<i>${esc(t.note)}</i>`)
+  const ck = getChecklist(t)
+  if (ck.length) {
+    const p = ckProgress(ck)
+    lines.push('', `☑️ <b>Подзадачи ${p.done}/${p.total}</b>`)
+    for (const x of ck.slice(0, 15)) lines.push(x.d ? `  ✅ <s>${esc(x.t)}</s>` : `  ☐ ${esc(x.t)}`)
+    if (ck.length > 15) lines.push(`  … ещё ${ck.length - 15}`)
+  }
   lines.push('━━━━━━━━━━━━━━━')
   if (t.due_at) {
     lines.push(`📅 Срок: <b>${fmtDue(t.due_at, tz, now)}</b>`)
@@ -118,6 +126,11 @@ export function reminderText(t, tz, now) {
     : n < 3 ? `${pick(NAG_HEADERS)}  <i>#${n + 1}</i>` : `${pick(ANGRY_HEADERS)}  <i>#${n + 1}</i>`
   const lines = [head, '', `${PRIO_EMOJI[t.priority]} <b>${esc(t.title)}</b>`]
   if (t.note) lines.push(`<i>${esc(t.note)}</i>`)
+  const ck = getChecklist(t)
+  if (ck.length) {
+    const p = ckProgress(ck), next = ck.find((x) => !x.d)
+    lines.push(`☑️ Подзадачи: <b>${p.done}/${p.total}</b>${next ? ` · дальше: ${esc(next.t)}` : ''}`)
+  }
   if (t.due_at) {
     const when = fmtDue(t.due_at, tz, now)
     lines.push(t.due_at < now - 60 ? `📅 ${when} · <b>просрочено на ${fmtSpan(now - t.due_at)}</b>` : `📅 ${when}`)
@@ -132,6 +145,9 @@ export const HELP = [
   '• <i>Позвонить маме завтра в 10:00</i>', '• <i>Оплатить интернет 25.12</i>',
   '• <i>Выпить таблетки каждый день в 8:00</i>', '• <i>Отправить отчёт через 2 часа</i>',
   '• <i>Тренировка по будням в 7 утра</i>', '• <i>Планёрка каждый понедельник в 10</i>', '',
+  '📋 <b>Много задач сразу</b> — пришли список, каждая задача с новой строки (можно скопировать таблицу). ' +
+  'Я разберу его и по каждой задаче спрошу важность и срок. Пункты с «-» под номером станут подзадачами.', '',
+  '☑️ <b>Подзадачи</b> — в карточке задачи кнопка «☑️ Подзадачи»: чек-лист с отметками и прогрессом.', '',
   '🔔 <b>Напоминания</b> приходят в срок и <b>повторяются</b>, пока ты не нажмёшь «✅ Сделано». ' +
   'Частоту можно менять для каждой задачи. Ночью (в тихие часы) повторов нет.', '',
   '☀️ Утром — план на день, 🌙 вечером — итоги и контроль невыполненного.', '',

@@ -1,5 +1,6 @@
 // Операции над задачами и сборка экранов: «Сегодня», «Итоги дня», «Статистика», списки.
 import * as S from './store.js'
+import { getChecklist } from './checklist.js'
 import { T, ik, webAppRow } from './kb.js'
 import {
   PRIO_EMOJI, PRIO_NAG, WD_SHORT, dateTitle, esc, fmtDueShort, fmtSpan, plural, progressBar,
@@ -26,11 +27,11 @@ export function morningTs(user, now, days = 1) {
 }
 
 // ---------------- операции ----------------
-export async function createTask(user, { title, dueAt = null, priority = 2, repeat = null, nag = null, note = null, stage = 'todo' }) {
+export async function createTask(user, { title, dueAt = null, priority = 2, repeat = null, nag = null, note = null, stage = 'todo', checklist = null }) {
   return S.addTask(user.user_id, {
     title: String(title).slice(0, 200), dueAt, priority,
     repeat: repeat && dueAt ? repeat : 'none',
-    nag: nag == null ? PRIO_NAG[priority] : nag, note, stage,
+    nag: nag == null ? PRIO_NAG[priority] : nag, note, stage, checklist,
   })
 }
 
@@ -45,7 +46,10 @@ export async function completeTask(task, user, now = S.nowTs()) {
   await S.addCompletion(task, now, onTime)
   if (task.repeat !== 'none' && task.due_at) {
     const nxt = nextTs(task, user, now)
-    await S.updateTask(task.id, { due_at: nxt, next_remind_at: nxt, remind_count: 0, last_msg_id: null, stage: 'todo' })
+    // у повторяющейся задачи чек-лист начинается заново
+    const ck = getChecklist(task)
+    const reset = ck.length ? { checklist: JSON.stringify(ck.map((x) => ({ ...x, d: 0 }))) } : {}
+    await S.updateTask(task.id, { due_at: nxt, next_remind_at: nxt, remind_count: 0, last_msg_id: null, stage: 'todo', ...reset })
     return nxt
   }
   await S.updateTask(task.id, { status: 'done', done_at: now, next_remind_at: null, last_msg_id: null })

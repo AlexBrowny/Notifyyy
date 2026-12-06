@@ -1,7 +1,7 @@
 // Админ-модуль: добавляет пачку задач пользователю и присылает ему сводку в Telegram.
 // Не деплоится (лежит вне tgcloud/): tools/admin.sh копирует его во временный
 // endpoint, выполняет через `tgcloud run` и удаляет. Вход:
-// { user_id?, dryRun?, notify?=true, tasks: [{ title, due?: 'YYYY-MM-DDTHH:MM' | when?: 'завтра в 10',
+// { user_id?, dryRun?, notify?=true, tasks: [{ title, checklist?: ['пункт', ...], due?: 'YYYY-MM-DDTHH:MM' | when?: 'завтра в 10',
 //   priority?: 1|2|3, repeat?: 'none'|'daily'|'weekdays'|'weekly'|'monthly', nag?: минуты, note?, stage?: 'todo'|'doing' }] }
 import { EndpointError } from 'sdk'
 import * as S from '../lib/store.js'
@@ -10,6 +10,7 @@ import { PRIO_EMOJI, PRIO_NAG, REPEAT_NAME, esc, fmtDue } from '../lib/texts.js'
 import { localStr, parseLocalStr, toLocal, toTs } from '../lib/time.js'
 import { parse } from '../lib/timeparse.js'
 import { send } from '../lib/tg.js'
+import { encodeChecklist } from '../lib/checklist.js'
 import { ik, webAppRow } from '../lib/kb.js'
 
 export default async function (input, ctx) {
@@ -33,14 +34,14 @@ export default async function (input, ctx) {
     if (!title) throw new EndpointError('Пустая задача', { code: 'EMPTY' })
     const priority = [1, 2, 3].includes(Number(raw.priority)) ? Number(raw.priority) : 2
     const nag = raw.nag != null ? Math.max(0, Number(raw.nag)) : PRIO_NAG[priority]
-    items.push({ title, due, priority, repeat: due ? (repeat || 'none') : 'none', nag, note: raw.note || null, stage: raw.stage === 'doing' ? 'doing' : 'todo', done: !!raw.done })
+    items.push({ title, due, priority, repeat: due ? (repeat || 'none') : 'none', nag, note: raw.note || null, stage: raw.stage === 'doing' ? 'doing' : 'todo', done: !!raw.done, checklist: encodeChecklist(raw.checklist) })
   }
   const view = (t) => ({ title: t.title, done: !!t.done, due: t.due ? localStr(toLocal(t.due, tz)) : null, priority: t.priority, repeat: t.repeat, nag: t.nag })
   if (input.dryRun) return { user: user.user_id, tz, dryRun: true, tasks: items.map(view) }
 
   const created = []
   for (const it of items) {
-    let t = await createTask(user, { title: it.title, dueAt: it.due, priority: it.priority, repeat: it.repeat, nag: it.nag, note: it.note, stage: it.stage })
+    let t = await createTask(user, { title: it.title, dueAt: it.due, priority: it.priority, repeat: it.repeat, nag: it.nag, note: it.note, stage: it.stage, checklist: it.checklist })
     if (it.done) { await completeTask(t, user, now); t = await S.getTask(t.id) }
     created.push(t)
   }
