@@ -46,7 +46,7 @@ export async function sendReminders(now, limit = 100) {
     await S.updateTask(t.id, { next_remind_at: nag ? now + nag * 60 : null, remind_count: t.remind_count + 1 })
     await del(user.chat_id, t.last_msg_id)
     try {
-      const msg = await send(user.chat_id, reminderText(t, tzOf(user), now), reminderKb(t))
+      const msg = await send(user.chat_id, reminderText(await S.withLog(t), tzOf(user), now), reminderKb(t))
       await S.updateTask(t.id, { last_msg_id: msg.message_id })
       sent++
     } catch (e) {

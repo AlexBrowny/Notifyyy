@@ -60,3 +60,14 @@ export const meta = table('meta', {
   key: text('key').primaryKey(),
   value: text('value'),
 })
+
+// Ход работы по задаче: лента заметок («позвонил в IT Park, ждут документы до пятницы»).
+export const taskLog = table('task_log', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  taskId: integer('task_id').notNull(),
+  userId: integer('user_id').notNull(),
+  text: text('text').notNull(),
+  createdAt: integer('created_at').notNull(),
+}, (t) => ({
+  taskIdx: index('idx_log_task').on(t.taskId, t.id),
+}))

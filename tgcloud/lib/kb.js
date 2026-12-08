@@ -88,13 +88,13 @@ export function taskKb(t) {
   const b = [
     btn('✅ Выполнено', T('done', id)), btn('😴 Отложить', T('snzm', id)),
     t.stage === 'doing' ? btn('⏸ Вернуть в «К выполнению»', T('stage', id, 'todo')) : btn('▶️ Взять в работу', T('stage', id, 'doing')),
-    btn(ckLabel(t), T('ckm', id)),
+    btn(ckLabel(t), T('ckm', id)), btn(t.last_log ? `📝 Ход работы (${t.last_log.n})` : '📝 Ход работы', T('logm', id)),
     btn('✏️ Текст', T('title', id)), btn('📅 Срок', T('duem', id)),
     btn(`🎯 ${PRIO_NAME[t.priority]}`, T('prm', id)), btn('🔁 Повтор', T('rpm', id)),
     btn(`🔔 ${nagName(t.nag_minutes)}`, T('ngm', id)), btn('🗑 Удалить', T('del', id)),
     btn('« К списку', 'l:active:0'),
   ]
-  return ik(rows(b, 2, 1, 1, 2, 2, 2, 1))
+  return ik(rows(b, 2, 1, 2, 2, 2, 2, 1))
 }
 
 function ckLabel(t) {
@@ -103,6 +103,13 @@ function ckLabel(t) {
   const p = ckProgress(ck)
   return `☑️ Подзадачи ${p.done}/${p.total}`
 }
+
+/** Экран «Ход работы». */
+export const logKb = (id, hasItems) => ik([
+  [btn('➕ Добавить запись', T('loga', id))],
+  ...(hasItems ? [[btn('🗑 Удалить последнюю', T('logd', id))]] : []),
+  [btn('« К задаче', T('open', id))],
+])
 
 /** Экран подзадач: нажатие на пункт отмечает его; в режиме удаления — удаляет. */
 export function checklistKb(t, delMode = false) {

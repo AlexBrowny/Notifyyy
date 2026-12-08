@@ -97,6 +97,29 @@ export const completions = (userId, since, until = 4e12, limit = 1000) => all(
   'SELECT * FROM completions WHERE user_id = :u AND done_at >= :s AND done_at < :e ORDER BY done_at DESC LIMIT :lim',
   { u: userId, s: since, e: until, lim: limit })
 
+// ---------- ход работы ----------
+export const LOG_MAX_LEN = 1000
+export const addLog = (taskId, userId, text) => run(
+  'INSERT INTO task_log (task_id, user_id, text, created_at) VALUES (:t, :u, :x, :c)',
+  { t: taskId, u: userId, x: String(text).trim().slice(0, LOG_MAX_LEN), c: nowTs() })
+export const taskLogs = (taskId, limit = 200) => all(
+  'SELECT * FROM task_log WHERE task_id = :t ORDER BY id DESC LIMIT :l', { t: taskId, l: limit })
+export const deleteLog = (id, userId) => run('DELETE FROM task_log WHERE id = :id AND user_id = :u', { id, u: userId })
+/** Последняя запись и число записей по каждой задаче пользователя. */
+export const logSummary = (userId) => all(
+  'SELECT l.task_id, l.text, l.created_at, c.n FROM task_log l JOIN ' +
+  '(SELECT task_id, MAX(id) AS mid, COUNT(*) AS n FROM task_log WHERE user_id = :u GROUP BY task_id) c ON l.id = c.mid',
+  { u: userId })
+export async function lastLog(taskId) {
+  const r = await get('SELECT text, created_at, (SELECT COUNT(*) FROM task_log WHERE task_id = :t) AS n FROM task_log WHERE task_id = :t ORDER BY id DESC LIMIT 1', { t: taskId })
+  return r ? { text: r.text, at: r.created_at, n: r.n } : null
+}
+/** Добавляет к задаче поле last_log ({ text, at, n }) для карточек и напоминаний. */
+export async function withLog(t) {
+  if (!t) return t
+  return { ...t, last_log: await lastLog(t.id) }
+}
+
 // ---------- meta ----------
 export async function getMeta(key) {
   const row = await get('SELECT value FROM meta WHERE key = :k', { k: key })

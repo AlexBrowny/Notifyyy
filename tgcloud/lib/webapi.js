@@ -21,8 +21,10 @@ export async function userFromCtx(ctx) {
 
 const ls = (ts, tz) => (ts ? localStr(toLocal(ts, tz)) : null)
 
-function taskJson(t, tz) {
+function taskJson(t, tz, logs) {
+  const lg = logs && logs.get(t.id)
   return {
+    log_count: lg ? lg.n : 0, last_log: lg ? { text: lg.text, at: ls(lg.created_at, tz) } : null,
     id: t.id, title: t.title, note: t.note, priority: t.priority, repeat: t.repeat, nag: t.nag_minutes,
     status: t.status, stage: t.stage, due: ls(t.due_at, tz), done: ls(t.done_at, tz), reminders: t.remind_count,
     checklist: getChecklist(t),
@@ -39,6 +41,7 @@ export async function buildState(user) {
   // Массив, а не { 1:…, 2:…, 3:… }: платформа не передаёт объекты с числовыми ключами.
   const byPrio = [0, 0, 0, 0] // индекс = приоритет 1..3
   const sched = await schedulerStatus(now)
+  const logs = new Map((await S.logSummary(user.user_id)).map((r) => [r.task_id, r]))
   for (const c of comps) if (c.done_at >= now - 30 * 86400) byPrio[c.priority || 2]++
   return {
     now: ls(now, tz),
@@ -48,7 +51,7 @@ export async function buildState(user) {
       accent: user.accent || 'forest', week_start: user.week_start ?? 1,
     },
     timezones: TIMEZONES.map(([z]) => ({ id: z, label: tzLabel(z, offsetMin(z, now)) })),
-    tasks: [...active, ...done].map((t) => taskJson(t, tz)),
+    tasks: [...active, ...done].map((t) => taskJson(t, tz, logs)),
     history: comps.slice(0, 300).map((c) => ({ title: c.title, priority: c.priority, done: ls(c.done_at, tz), on_time: !!c.on_time })),
     by_day: st.byDay,
     by_priority: byPrio,
@@ -148,4 +151,27 @@ export async function saveSettings(input, ctx) {
   if (input.week_start === 0 || input.week_start === 1) upd.week_start = input.week_start
   if (Object.keys(upd).length) await S.updateUser(user.user_id, upd)
   return buildState(await S.getUser(user.user_id))
+}
+
+/**
+ * Ход работы задачи: { id, add?: 'текст', del?: id записи } → { items, task }.
+ * task — обновлённая задача (последняя запись и число записей) для карточек Mini App.
+ */
+export async function taskLogOp(input, ctx) {
+  const user = await userFromCtx(ctx)
+  const tz = tzOf(user)
+  const t = await S.getTask(Number(input.id), user.user_id)
+  if (!t || t.status === 'deleted') throw new EndpointError('Задача не найдена', { code: 'NOT_FOUND' })
+  if (input.add != null) {
+    const text = String(input.add).trim()
+    if (!text) throw new EndpointError('Пустая запись', { code: 'EMPTY' })
+    await S.addLog(t.id, user.user_id, text)
+  }
+  if (input.del != null) await S.deleteLog(Number(input.del), user.user_id)
+  const rows = await S.taskLogs(t.id)
+  const logs = new Map(rows.length ? [[t.id, { ...rows[0], n: rows.length }]] : [])
+  return {
+    items: rows.map((r) => ({ id: r.id, text: r.text, at: ls(r.created_at, tz) })),
+    task: taskJson(t, tz, logs),
+  }
 }

@@ -94,6 +94,8 @@ export function progressBar(done, total, width = 10) {
 
 export const dateTitle = (d) => `${WD_SHORT[wdMon(d)]}, ${d.getUTCDate()} ${MONTHS_GEN[d.getUTCMonth()]}`
 
+export const cutText = (s, n) => (s.length <= n ? s : s.slice(0, n - 1) + '…')
+
 export function taskCard(t, tz, now, header) {
   const lines = []
   if (header) lines.push(header, '')
@@ -106,6 +108,7 @@ export function taskCard(t, tz, now, header) {
     for (const x of ck.slice(0, 15)) lines.push(x.d ? `  ✅ <s>${esc(x.t)}</s>` : `  ☐ ${esc(x.t)}`)
     if (ck.length > 15) lines.push(`  … ещё ${ck.length - 15}`)
   }
+  if (t.last_log) lines.push('', `📝 <b>Ход работы</b> (${t.last_log.n}) · ${fmtDue(t.last_log.at, tz, now)}:`, `<i>${esc(cutText(t.last_log.text, 300))}</i>`)
   lines.push('━━━━━━━━━━━━━━━')
   if (t.due_at) {
     lines.push(`📅 Срок: <b>${fmtDue(t.due_at, tz, now)}</b>`)
@@ -131,6 +134,7 @@ export function reminderText(t, tz, now) {
     const p = ckProgress(ck), next = ck.find((x) => !x.d)
     lines.push(`☑️ Подзадачи: <b>${p.done}/${p.total}</b>${next ? ` · дальше: ${esc(next.t)}` : ''}`)
   }
+  if (t.last_log) lines.push(`📝 Последнее (${fmtDue(t.last_log.at, tz, now)}): <i>${esc(cutText(t.last_log.text, 200))}</i>`)
   if (t.due_at) {
     const when = fmtDue(t.due_at, tz, now)
     lines.push(t.due_at < now - 60 ? `📅 ${when} · <b>просрочено на ${fmtSpan(now - t.due_at)}</b>` : `📅 ${when}`)
@@ -148,6 +152,7 @@ export const HELP = [
   '📋 <b>Много задач сразу</b> — пришли список, каждая задача с новой строки (можно скопировать таблицу). ' +
   'Я разберу его и по каждой задаче спрошу важность и срок. Пункты с «-» под номером станут подзадачами.', '',
   '☑️ <b>Подзадачи</b> — в карточке задачи кнопка «☑️ Подзадачи»: чек-лист с отметками и прогрессом.', '',
+  '📝 <b>Ход работы</b> — в карточке задачи: записывай, что сделано и что выяснилось (можно со ссылками).', '',
   '🔔 <b>Напоминания</b> приходят в срок и <b>повторяются</b>, пока ты не нажмёшь «✅ Сделано». ' +
   'Частоту можно менять для каждой задачи. Ночью (в тихие часы) повторов нет.', '',
   '☀️ Утром — план на день, 🌙 вечером — итоги и контроль невыполненного.', '',

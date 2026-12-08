@@ -7,7 +7,7 @@ import {
   buildEvening, buildList, buildStats, buildToday, completeTask, createTask, moveUndoneToTomorrow,
   reopenTask, setDue, skipTask, snoozeTask, tzOf,
 } from './logic.js'
-import { HELP, PRAISE, PRIO_EMOJI, PRIO_NAG, TIMEZONES, esc, fmtDue, pick, progressBar, taskCard, tzLabel } from './texts.js'
+import { HELP, PRAISE, PRIO_EMOJI, PRIO_NAG, TIMEZONES, cutText, esc, fmtDue, pick, progressBar, taskCard, tzLabel } from './texts.js'
 import { parse } from './timeparse.js'
 import { hm, offsetMin, parseHHMM, toLocal, toTs } from './time.js'
 import { answer, del, edit, send } from './tg.js'
@@ -147,6 +147,13 @@ async function onStateInput(user, chat, text, st) {
   }
   if (st.s === 'setting') return settingValue(user, chat, text, st.key)
   if (st.s === 'bulk') return onBulkText(user, chat, text, st)
+  if (st.s === 'add_log') {
+    await S.setState(user.user_id, null)
+    const t = await S.getTask(st.tid, user.user_id)
+    if (!t || t.status === 'deleted') return
+    await S.addLog(t.id, user.user_id, text)
+    return showLog(chat, null, t, user, '✅ Запись добавлена')
+  }
   if (st.s === 'add_sub') {
     await S.setState(user.user_id, null)
     const t = await S.getTask(st.tid, user.user_id)
@@ -220,7 +227,10 @@ async function finishNew(user, chat, mid, st) {
   await edit(chat, mid, text, K.taskKb(t))
 }
 
-const card = (chat, mid, t, user, header) => edit(chat, mid, taskCard(t, tzOf(user), S.nowTs(), header), K.taskKb(t))
+const card = async (chat, mid, t, user, header) => {
+  const tl = await S.withLog(t)
+  return edit(chat, mid, taskCard(tl, tzOf(user), S.nowTs(), header), K.taskKb(tl))
+}
 
 async function onTaskCb(cq, user, chat, mid, a, id, v) {
   const now = S.nowTs(), tz = tzOf(user)
@@ -324,6 +334,17 @@ async function onTaskCb(cq, user, chat, mid, a, id, v) {
       await edit(chat, mid, ckText(t2, a === 'ckd'), K.checklistKb(t2, a === 'ckd'))
       return answer(cq.id, a === 'ck' && p.total && p.done === p.total ? '🎉 Все подзадачи готовы!' : note)
     }
+    case 'logm':
+      await S.setState(user.user_id, null); await showLog(chat, mid, t, user); break
+    case 'logd': {
+      const [lastRow] = await S.taskLogs(id, 1)
+      if (lastRow) await S.deleteLog(lastRow.id, user.user_id)
+      await showLog(chat, mid, t, user)
+      return answer(cq.id, lastRow ? '🗑 Запись удалена' : 'Записей нет')
+    }
+    case 'loga':
+      await S.setState(user.user_id, { s: 'add_log', tid: id })
+      await send(chat, `📝 <b>Ход работы: «${esc(t.title)}»</b>\n\nНапиши, что сделано или что выяснилось. Можно вставить ссылку, например:\n<i>Позвонил в IT Park, ждут документы до пятницы</i>`, K.cancelKb()); break
     case 'cka':
       await S.setState(user.user_id, { s: 'add_sub', tid: id })
       await send(chat, `➕ <b>Подзадачи для «${esc(t.title)}»</b>\n\nПришли пункты — каждый с новой строки, например:\n<i>Найти специалиста\nСравнить серверы\nПосчитать бюджет</i>`, K.cancelKb()); break
@@ -335,6 +356,19 @@ async function onTaskCb(cq, user, chat, mid, a, id, v) {
       await edit(chat, mid, `🗑 <s>${esc(t.title)}</s> — удалено.`); break
   }
   return answer(cq.id)
+}
+
+/** Экран «Ход работы»: последние записи, новые сверху. */
+async function showLog(chat, mid, t, user, header) {
+  const tz = tzOf(user), now = S.nowTs()
+  const items = await S.taskLogs(t.id, 15)
+  const lines = []
+  if (header) lines.push(header, '')
+  lines.push(`📝 <b>Ход работы</b> · ${PRIO_EMOJI[t.priority]} <b>${esc(t.title)}</b>`, '')
+  if (!items.length) lines.push('Записей пока нет. Добавляй, что сделано и что выяснилось — так легко вспомнить, на чём остановился.')
+  for (const r of items) lines.push(`<b>${fmtDue(r.created_at, tz, now)}</b>`, esc(cutText(r.text, 500)), '')
+  const text = lines.join('\n').trimEnd()
+  return mid ? edit(chat, mid, text, K.logKb(t.id, items.length > 0)) : send(chat, text, K.logKb(t.id, items.length > 0))
 }
 
 /** Экран подзадач задачи. */

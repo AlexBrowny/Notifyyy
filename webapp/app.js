@@ -53,6 +53,10 @@
   let taskFilter = "all";
   let query = "";
   let calMonth = null;    // Date (1-е число)
+  let calMode = localStorage.getItem("calMode") || "week"; // "week" | "month"
+  let weekStart = null;   // Date — первый день показанной недели
+  let suppressClick = false; // гасим «клик» сразу после перетаскивания
+  let dragCleanup = null;
   let calSel = null;      // "YYYY-MM-DD"
   let animateNext = true;
 
@@ -63,6 +67,7 @@
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const local = (d) => `${ymd(d)}T${hm(d)}`;
+  const linkify = (s) => esc(s).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (u) => `<a href="${u}" data-link="${u}" target="_blank" rel="noopener">${u.length > 60 ? u.slice(0, 57) + "…" : u}</a>`).replace(/\n/g, "<br>");
   const dayDiff = (a, b) => Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5);
   function fmtDue(s) {
     const d = D(s); if (!d) return "Без срока";
@@ -174,6 +179,7 @@
     const v = $("#view");
     v.classList.toggle("no-anim", !animateNext);
     if (animateNext) { v.style.animation = "none"; void v.offsetWidth; v.style.animation = ""; }
+    if (dragCleanup) dragCleanup();
     const views = { home: viewHome, tasks: viewTasks, calendar: viewCalendar, analytics: viewAnalytics, settings: viewSettings };
     (views[route] || viewHome)(v);
     countUp(v);
@@ -361,6 +367,7 @@
     return `<div class="tcard ${done ? "done-card" : ""}" draggable="true" data-id="${t.id}" data-open="${t.id}" ${stagger(i)}>
       <div class="tcard-top"><span class="chip chip-${t.priority}">${PRIO[t.priority]}</span>${t.repeat !== "none" ? `<span class="chip chip-rep">${ic("repeat")} ${REPEAT[t.repeat]}</span>` : ""}${over ? `<span class="chip chip-over">Просрочено</span>` : ""}</div>
       <b>${esc(t.title)}</b>${t.note ? `<div class="note">${esc(t.note)}</div>` : ""}
+      ${t.last_log ? `<div class="tlog">📝 ${esc(t.last_log.text)}</div>` : ""}
       <div class="tcard-foot">
         <span class="${over ? "over" : ""}">${ic(done ? "check" : "clock")} ${done ? "Готово " + fmtDue(t.done).toLowerCase() : fmtDue(t.due)}</span>
         ${ckBadge(t)}${done ? "" : `<span>${ic("bell")} ${t.reminders}</span><button class="check" data-done="${t.id}" aria-label="Выполнено">${ic("check")}</button>`}
@@ -404,7 +411,12 @@
     }
     return out;
   }
+  const modeToggle = () => `<div class="segmented cal-mode">${[["week", "Неделя"], ["month", "Месяц"]].map(([k, l]) => `<button data-calmode="${k}" class="${calMode === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  function bindMode(v) {
+    v.querySelectorAll("[data-calmode]").forEach((b) => (b.onclick = () => { calMode = b.dataset.calmode; localStorage.setItem("calMode", calMode); animateNext = false; render(); haptic(); }));
+  }
   function viewCalendar(v) {
+    if (calMode === "week") return viewWeek(v);
     const n = now();
     if (!calMonth) calMonth = new Date(n.getFullYear(), n.getMonth(), 1);
     if (!calSel) calSel = ymd(n);
@@ -425,7 +437,7 @@
 
     v.innerHTML = `
       <div class="page-head"><div><h1>Календарь</h1><p>Сроки, повторы и выполненные задачи по дням.</p></div>
-        <button class="btn btn-ghost" id="todayBtn">${ic("calendar")} Сегодня</button></div>
+        <div class="head-actions">${modeToggle()}<button class="btn btn-ghost" id="todayBtn">${ic("calendar")} Сегодня</button></div></div>
       <div class="grid cal-wrap">
         <div class="card">
           <div class="card-head"><span class="cal-title">${MON[calMonth.getMonth()]} ${calMonth.getFullYear()}</span>
@@ -459,7 +471,166 @@
     $("#nextM").onclick = () => { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1); animateNext = false; render(); };
     $("#todayBtn").onclick = () => { calMonth = new Date(n.getFullYear(), n.getMonth(), 1); calSel = ymd(n); animateNext = false; render(); };
     $("#addDay").onclick = () => { const d = D(calSel + "T" + (dayDiff(sel, n) === 0 ? hm(new Date(n.getTime() + 36e5)) : "09:00")); openTask(null, d); };
+    bindMode(v);
     v.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => { calSel = b.dataset.day; const d = D(calSel + "T00:00"); if (d.getMonth() !== calMonth.getMonth()) calMonth = new Date(d.getFullYear(), d.getMonth(), 1); animateNext = false; render(); haptic(); }));
+  }
+
+  // ======================= НЕДЕЛЯ =======================
+  function viewWeek(v) {
+    const n = now();
+    if (!weekStart) { const ws = S.user.week_start; weekStart = new Date(n.getFullYear(), n.getMonth(), n.getDate() - ((n.getDay() - ws + 7) % 7)); }
+    const ws = weekStart, we = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + 7);
+    const days = [...Array(7)].map((_, i) => new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + i));
+    const todayStart = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    const act_ = active().filter(matches);
+    const byDay = {};
+    const push = (k, it) => (byDay[k] = byDay[k] || []).push(it);
+    // у повторяющейся задачи переносится только ближайший срок; следующие повторы — бледные
+    act_.forEach((t) => occurrences(t, ws, we).forEach((d) => push(ymd(d), { t, d, main: ymd(d) === ymd(D(t.due)) })));
+    S.history.forEach((h) => { const d = D(h.done); if (d >= ws && d < we && (!query || h.title.toLowerCase().includes(query))) push(ymd(d), { t: { title: h.title, priority: h.priority }, d, done: true }); });
+    Object.values(byDay).forEach((a) => a.sort((x, y) => x.d - y.d));
+    const overdue = act_.filter((t) => t.due && D(t.due) < todayStart && !(D(t.due) >= ws && D(t.due) < we)).sort((a, b) => D(a.due) - D(b.due));
+    const nodue = act_.filter((t) => !t.due);
+    const last = days[6];
+    const range = ws.getMonth() === last.getMonth() ? `${ws.getDate()}–${last.getDate()} ${MON_G[last.getMonth()]}` : `${ws.getDate()} ${MON_G[ws.getMonth()]} – ${last.getDate()} ${MON_G[last.getMonth()]}`;
+    const item = (it) => {
+      const t = it.t, over = !it.done && t.due && D(t.due) < n;
+      const drag = !it.done && it.main !== false && t.id;
+      const ck = t.checklist || [];
+      return `<div class="wk-item p${t.priority} ${it.done ? "done" : ""} ${over ? "over" : ""} ${it.main === false ? "occ" : ""}" ${drag ? `data-drag="${t.id}"` : ""} ${t.id && !it.done ? `data-open="${t.id}"` : ""}>
+        <span class="wk-time">${it.done ? "✓" : it.d ? (over && dayDiff(it.d, n) < 0 && it.inWeek === false ? fmtDue(t.due) : hm(it.d)) : ""}</span>
+        <span class="wk-title">${esc(t.title)}</span>
+        ${t.repeat && t.repeat !== "none" && !it.done ? `<span class="wk-meta">${ic("repeat")}</span>` : ""}${ck.length && !it.done ? `<span class="wk-meta">☑ ${ck.filter((x) => x.d).length}/${ck.length}</span>` : ""}</div>`;
+    };
+    v.innerHTML = `
+      <div class="page-head"><div><h1>Календарь</h1><p>Перетащи задачу на другой день, чтобы перенести. На телефоне — удержи задачу и тяни.</p></div>
+        <div class="head-actions">${modeToggle()}<button class="btn btn-ghost" id="todayBtn">${ic("calendar")} Сегодня</button></div></div>
+      <div class="card wk-card">
+        <div class="card-head"><span class="cal-title">${range}</span>
+          <div class="cal-nav"><button class="icon-btn" id="prevW">${ic("left")}</button><button class="icon-btn" id="nextW">${ic("right")}</button></div></div>
+        <div class="wk-tray">
+          ${overdue.length ? `<div class="wk-zone over-zone"><div class="wk-zone-h">🚨 Просрочено · ${overdue.length}</div><div class="wk-list">${overdue.map((t) => item({ t, d: D(t.due), inWeek: false })).join("")}</div></div>` : ""}
+          <div class="wk-zone" data-drop="none"><div class="wk-zone-h">♾ Без срока · ${nodue.length}</div><div class="wk-list">${nodue.length ? nodue.map((t) => item({ t, d: null })).join("") : `<div class="wk-empty">Перетащи сюда, чтобы убрать срок</div>`}</div></div>
+        </div>
+        <div class="wk-grid">${days.map((d) => {
+          const k = ymd(d), items = byDay[k] || [];
+          const cls = [k === ymd(n) ? "today" : "", d < todayStart ? "past" : ""].join(" ");
+          return `<div class="wk-day ${cls}" data-drop="${k}">
+            <div class="wk-day-h"><span>${WD[d.getDay()]}</span><b>${d.getDate()}</b>${k === ymd(n) ? `<em>сегодня</em>` : ""}<button class="wk-add" data-addday="${k}" aria-label="Добавить">${ic("plus")}</button></div>
+            <div class="wk-list">${items.length ? items.map(item).join("") : `<div class="wk-empty">—</div>`}</div></div>`;
+        }).join("")}</div>
+      </div>`;
+    bindMode(v);
+    $("#prevW").onclick = () => { weekStart = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() - 7); animateNext = false; render(); haptic(); };
+    $("#nextW").onclick = () => { weekStart = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() + 7); animateNext = false; render(); haptic(); };
+    $("#todayBtn").onclick = () => { weekStart = null; animateNext = false; render(); };
+    v.querySelectorAll("[data-addday]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openTask(null, D(b.dataset.addday + "T10:00")); }));
+    enableDrag(v, moveTask);
+  }
+
+  /** Перенос задачи на день (YYYY-MM-DD) с сохранением времени или «none» — убрать срок. */
+  async function moveTask(id, target) {
+    const t = S.tasks.find((x) => x.id === id);
+    if (!t) return;
+    let due = null;
+    if (target !== "none") {
+      const n = now();
+      let time = t.due ? hm(D(t.due)) : "10:00";
+      if (target === ymd(n) && D(`${target}T${time}`) <= n) {
+        const x = new Date(Math.ceil((n.getTime() + 36e5) / 18e5) * 18e5); // через час, по получасам
+        if (ymd(x) === target) time = hm(x); else time = "23:30";
+      }
+      due = `${target}T${time}`;
+      if (t.due === due) return;
+    } else if (!t.due) return;
+    const old = { due: t.due };
+    t.due = due; animateNext = false; render(); // сразу показываем новое место
+    try {
+      apply(await api(`/api/tasks/${id}`, { action: "update", fields: { due } }));
+      animateNext = false; render(); haptic("success");
+      toast(due ? `Перенесено: ${fmtDue(due).toLowerCase()}` : "Срок убран");
+    } catch (e) { t.due = old.due; animateNext = false; render(); toast("Ошибка: " + e.message); }
+  }
+
+  /**
+   * Перетаскивание карточек [data-drag] на зоны [data-drop].
+   * Мышь — сразу после сдвига; палец — после удержания ~0.4 с (обычный свайп остаётся прокруткой).
+   */
+  function enableDrag(root, onDrop) {
+    let s = null;
+    const zoneAt = (x, y) => { const el = document.elementFromPoint(x, y); return el ? el.closest("[data-drop]") : null; };
+    const hi = (z) => { root.querySelectorAll("[data-drop].drop").forEach((q) => q !== z && q.classList.remove("drop")); if (z) z.classList.add("drop"); };
+    const place = () => {
+      s.ghost.style.transform = `translate(${s.x - s.dx}px, ${s.y - s.dy}px) rotate(2deg)`;
+      s.zone = zoneAt(s.x, s.y); hi(s.zone);
+    };
+    const loop = () => {
+      if (!s || !s.active) return;
+      const edge = 80;
+      if (s.y < edge) window.scrollBy(0, -12); else if (s.y > innerHeight - edge - 60) window.scrollBy(0, 12);
+      place();
+      s.raf = requestAnimationFrame(loop);
+    };
+    const begin = () => {
+      const r = s.el.getBoundingClientRect();
+      s.active = true; s.dx = s.x - r.left; s.dy = s.y - r.top;
+      const g = s.el.cloneNode(true);
+      g.classList.add("drag-ghost"); g.style.width = r.width + "px";
+      document.body.appendChild(g); s.ghost = g; s.el.classList.add("dragging");
+      try { if (tg && tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (e) { /* старый клиент */ }
+      haptic("medium"); place(); s.raf = requestAnimationFrame(loop);
+    };
+    const finish = (drop) => {
+      if (!s) return;
+      clearTimeout(s.timer);
+      const st = s; s = null;
+      if (!st.active) return;
+      cancelAnimationFrame(st.raf); st.ghost.remove(); st.el.classList.remove("dragging"); hi(null);
+      try { if (tg && tg.enableVerticalSwipes) tg.enableVerticalSwipes(); } catch (e) { /* старый клиент */ }
+      suppressClick = true; setTimeout(() => (suppressClick = false), 400);
+      if (drop && st.zone) onDrop(st.id, st.zone.dataset.drop);
+    };
+    const start = (e, x, y, touch) => {
+      const card = e.target.closest("[data-drag]");
+      if (!card || !root.contains(card) || e.target.closest("button")) return;
+      s = { id: +card.dataset.drag, el: card, x, y, sx: x, sy: y, touch, active: false };
+      if (touch) s.timer = setTimeout(() => { if (s && !s.active) begin(); }, 420);
+    };
+    const moveTo = (x, y, e) => {
+      if (!s) return;
+      if (s.active) { if (e && e.cancelable) e.preventDefault(); s.x = x; s.y = y; place(); return; }
+      const dist = Math.hypot(x - s.sx, y - s.sy);
+      if (s.touch) { if (dist > 10) { clearTimeout(s.timer); s = null; } } // палец поехал — это прокрутка
+      else if (dist > 6) { s.x = x; s.y = y; begin(); }
+    };
+    const onMouseDown = (e) => { if (e.button === 0) start(e, e.clientX, e.clientY, false); };
+    const onMouseMove = (e) => moveTo(e.clientX, e.clientY, e);
+    const onMouseUp = () => finish(true);
+    const onTouchStart = (e) => { if (e.touches.length === 1) start(e, e.touches[0].clientX, e.touches[0].clientY, true); };
+    const onTouchMove = (e) => { if (s) moveTo(e.touches[0].clientX, e.touches[0].clientY, e); };
+    const onTouchEnd = () => finish(true);
+    const onTouchCancel = () => finish(false);
+    const onCtx = (e) => { if (s) e.preventDefault(); };
+    root.addEventListener("mousedown", onMouseDown);
+    root.addEventListener("touchstart", onTouchStart, { passive: true });
+    root.addEventListener("contextmenu", onCtx);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("touchend", onTouchEnd);
+    window.addEventListener("touchcancel", onTouchCancel);
+    dragCleanup = () => {
+      finish(false);
+      root.removeEventListener("mousedown", onMouseDown);
+      root.removeEventListener("touchstart", onTouchStart);
+      root.removeEventListener("contextmenu", onCtx);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchCancel);
+      dragCleanup = null;
+    };
   }
 
   // ======================= ANALYTICS =======================
@@ -663,6 +834,9 @@
         <div class="ck-list" id="ckList"></div>
         <div class="ck-add"><input class="field" id="ckInput" maxlength="120" placeholder="Добавить подзадачу"><button class="icon-btn" id="ckAdd" aria-label="Добавить">${ic("plus")}</button></div>
       </div>
+      ${t ? `<div class="form-row"><span>Ход работы <em id="logCount"></em></span>
+        <div class="log-add"><textarea class="field" id="logInput" rows="2" maxlength="1000" placeholder="Что сделано или выяснилось? Можно вставить ссылку"></textarea><button class="btn btn-soft" id="logAdd">Записать</button></div>
+        <div class="log-list" id="logList"><div class="hint">Загрузка…</div></div></div>` : ""}
       <div class="form-row"><span>Срок и напоминание</span>
         <div class="row2"><input type="date" class="field" id="fDate" value="${f.date}"><input type="time" class="field" id="fTime" value="${f.time}"></div>
         <div class="quick">${quick.map(([l], i) => `<button data-q="${i}">${l}</button>`).join("")}</div></div>
@@ -711,6 +885,37 @@
       $("#ckInput").value = ""; renderCk(); persistCk(); haptic();
     };
     $("#ckAdd").onclick = addCk;
+
+    // ход работы (только у существующей задачи)
+    let logOp = null;
+    if (t) {
+      const renderLog = (items) => {
+        $("#logCount").textContent = items.length ? String(items.length) : "";
+        $("#logList").innerHTML = items.length
+          ? items.map((r) => `<div class="log-item"><div class="log-meta"><span>${fmtDue(r.at)}</span><button class="ck-del" data-logdel="${r.id}" aria-label="Удалить">${ic("x")}</button></div><div class="log-text">${linkify(r.text)}</div></div>`).join("")
+          : `<div class="hint">Записей пока нет. Пиши, что сделано и что выяснилось — так легко вспомнить, на чём остановился.</div>`;
+        $("#logList").querySelectorAll("[data-logdel]").forEach((b) => (b.onclick = async () => {
+          const ok = await new Promise((res) => (tg && tg.showConfirm ? tg.showConfirm("Удалить запись?", res) : res(confirm("Удалить запись?"))));
+          if (ok) logOp({ del: +b.dataset.logdel });
+        }));
+      };
+      logOp = async (extra, changed = true) => {
+        try {
+          const r = await call("taskLog", { id: t.id, ...extra });
+          if ($("#logList")) renderLog(r.items);
+          const i = S.tasks.findIndex((x) => x.id === t.id);
+          if (i >= 0) S.tasks[i] = { ...S.tasks[i], ...r.task };
+          if (changed) { animateNext = false; render(); }
+          return true;
+        } catch (e) { toast("Ошибка: " + e.message); return false; }
+      };
+      $("#logAdd").onclick = async () => {
+        const text = $("#logInput").value.trim();
+        if (!text) { $("#logInput").focus(); return; }
+        if (await logOp({ add: text })) { $("#logInput").value = ""; haptic("success"); toast("Записано 📝"); }
+      };
+      logOp({}, false);
+    }
     $("#ckInput").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); addCk(); } };
     renderCk();
 
@@ -720,6 +925,7 @@
       const date = $("#fDate").value, time = $("#fTime").value;
       const dueS = date ? `${date}T${time || "09:00"}` : null;
       if ($("#ckInput").value.trim()) addCk();
+      if (logOp && $("#logInput").value.trim()) await logOp({ add: $("#logInput").value.trim() }, false);
       const body = { title, note: $("#fNote").value, priority: f.priority, repeat: dueS ? f.repeat : "none", nag: f.nag, stage: f.stage, due: dueS, checklist: f.ck };
       await ckSave;
       try {
@@ -751,6 +957,9 @@
 
   // глобальные клики по задачам
   document.addEventListener("click", (e) => {
+    if (suppressClick) { suppressClick = false; e.stopPropagation(); e.preventDefault(); return; }
+    const a = e.target.closest("a[data-link]");
+    if (a) { e.preventDefault(); e.stopPropagation(); if (tg && tg.openLink) tg.openLink(a.dataset.link); else window.open(a.dataset.link, "_blank"); return; }
     const d = e.target.closest("[data-done]");
     if (d) { e.stopPropagation(); e.preventDefault(); doneTask(+d.dataset.done, e); return; }
     const o = e.target.closest("[data-open]");

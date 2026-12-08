@@ -43,6 +43,11 @@ async function seed() {
   for (const [title, p, off, repeat, stage] of active) {
     await createTask(user, { title, priority: p, dueAt: off == null ? null : now + off, repeat, stage, checklist: encodeChecklist(CK[title]) })
   }
+  const doctor = (await S.activeTasks(user.user_id)).find((t) => t.title === 'Позвонить врачу')
+  if (doctor) {
+    await S.addLog(doctor.id, user.user_id, 'Позвонил в регистратуру — запись только через сайт https://med.example.uz/booking')
+    await S.addLog(doctor.id, user.user_id, 'Записался на пятницу, нужно взять анализы')
+  }
   // DEMO_NO_TICK=1 — показать плашку «будильник не работает»
   if (!process.env.DEMO_NO_TICK) await S.recordTick(now)
 }
